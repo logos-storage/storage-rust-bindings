@@ -4,9 +4,9 @@
 //! as part of an upload session. Chunks are the basic unit of data transfer
 //! in the Storage network.
 
-use crate::callback::{c_callback, with_libstorage_lock, CallbackFuture};
+use crate::callback::{with_libstorage_lock, CallbackFuture};
 use crate::error::{Result, StorageError};
-use crate::ffi::{storage_upload_chunk, string_to_c_string};
+use crate::ffi::{bridge_upload_chunk, string_to_c_string};
 use crate::node::lifecycle::StorageNode;
 
 /// Upload a chunk of data as part of an ongoing upload session
@@ -55,12 +55,11 @@ pub async fn upload_chunk(node: &StorageNode, session_id: &str, chunk: Vec<u8>) 
         node.with_ctx(|ctx| {
             let c_session_id = string_to_c_string(session_id);
 
-            storage_upload_chunk(
+            bridge_upload_chunk(
                 ctx as *mut _,
                 c_session_id.as_ptr(),
                 chunk_ptr,
                 chunk_len,
-                Some(c_callback),
                 context_ptr.as_ptr(),
             )
         })

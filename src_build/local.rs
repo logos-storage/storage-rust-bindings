@@ -40,6 +40,7 @@ pub fn try_local_development_mode(out_dir: &Path) -> Result<PathBuf, Box<dyn std
     prebuilt::log_info("✓ All required files found");
 
     copy_all_files(&local_path, out_dir)?;
+    prebuilt::copy_include_dirs(&local_path, out_dir)?;
 
     prebuilt::log_info("✓ Local libraries copied successfully");
     Ok(out_dir.to_path_buf())

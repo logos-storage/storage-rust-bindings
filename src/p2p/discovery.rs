@@ -1,6 +1,6 @@
-use crate::callback::{c_callback, with_libstorage_lock, CallbackFuture};
+use crate::callback::{with_libstorage_lock, CallbackFuture};
 use crate::error::{Result, StorageError};
-use crate::ffi::{storage_peer_debug, storage_peer_id, string_to_c_string};
+use crate::ffi::{bridge_peer_debug, bridge_peer_id, string_to_c_string};
 use crate::node::lifecycle::StorageNode;
 use crate::p2p::types::PeerRecord;
 
@@ -19,12 +19,7 @@ pub async fn get_peer_info(node: &StorageNode, peer_id: &str) -> Result<PeerReco
 
     let result = unsafe {
         node.with_ctx(|ctx| {
-            storage_peer_debug(
-                ctx as *mut _,
-                c_peer_id.as_ptr(),
-                Some(c_callback),
-                context_ptr.as_ptr(),
-            )
+            bridge_peer_debug(ctx as *mut _, c_peer_id.as_ptr(), context_ptr.as_ptr())
         })
     };
 
@@ -45,7 +40,7 @@ pub async fn get_peer_id(node: &StorageNode) -> Result<String> {
     let context_ptr = future.context_ptr();
 
     let result = with_libstorage_lock(|| unsafe {
-        node.with_ctx(|ctx| storage_peer_id(ctx as *mut _, Some(c_callback), context_ptr.as_ptr()))
+        node.with_ctx(|ctx| bridge_peer_id(ctx as *mut _, context_ptr.as_ptr()))
     });
 
     if result != 0 {

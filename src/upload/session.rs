@@ -4,10 +4,10 @@
 //! These functions handle the lifecycle of upload sessions including initialization,
 //! finalization, and cancellation.
 
-use crate::callback::{c_callback, with_libstorage_lock, CallbackFuture};
+use crate::callback::{with_libstorage_lock, CallbackFuture};
 use crate::error::{Result, StorageError};
 use crate::ffi::{
-    storage_upload_cancel, storage_upload_finalize, storage_upload_init, string_to_c_string,
+    bridge_upload_cancel, bridge_upload_finalize, bridge_upload_init, string_to_c_string,
 };
 use crate::node::lifecycle::StorageNode;
 use crate::upload::types::UploadOptions;
@@ -43,12 +43,11 @@ pub async fn upload_init(node: &StorageNode, options: &UploadOptions) -> Result<
         node.with_ctx(|ctx| {
             let c_filepath = string_to_c_string(filepath_str);
 
-            storage_upload_init(
+            bridge_upload_init(
                 ctx as *mut _,
                 c_filepath.as_ptr(),
-                chunk_size,
+                chunk_size as u64,
                 options.advertise,
-                Some(c_callback),
                 context_ptr.as_ptr(),
             )
         })
@@ -90,12 +89,7 @@ pub async fn upload_finalize(node: &StorageNode, session_id: &str) -> Result<Str
         node.with_ctx(|ctx| {
             let c_session_id = string_to_c_string(session_id);
 
-            storage_upload_finalize(
-                ctx as *mut _,
-                c_session_id.as_ptr(),
-                Some(c_callback),
-                context_ptr.as_ptr(),
-            )
+            bridge_upload_finalize(ctx as *mut _, c_session_id.as_ptr(), context_ptr.as_ptr())
         })
     });
 
@@ -131,12 +125,7 @@ pub async fn upload_cancel(node: &StorageNode, session_id: &str) -> Result<()> {
         node.with_ctx(|ctx| {
             let c_session_id = string_to_c_string(session_id);
 
-            storage_upload_cancel(
-                ctx as *mut _,
-                c_session_id.as_ptr(),
-                Some(c_callback),
-                context_ptr.as_ptr(),
-            )
+            bridge_upload_cancel(ctx as *mut _, c_session_id.as_ptr(), context_ptr.as_ptr())
         })
     });
 

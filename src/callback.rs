@@ -1,13 +1,10 @@
 use crate::error::{Result, StorageError};
-use crate::ffi::{c_str_to_string, CallbackReturn, SendSafePtr};
+use crate::ffi::{CallbackReturn, SendSafePtr};
 use libc::{c_char, c_int, c_void, size_t};
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
-
-/// Type alias for the progress callback function type
-type ProgressCallback = Box<dyn Fn(usize, Option<&[u8]>) + Send>;
 
 static LIBSTORAGE_MUTEX: Mutex<()> = Mutex::new(());
 
@@ -16,9 +13,11 @@ static CALLBACK_REGISTRY: LazyLock<Mutex<HashMap<u64, Arc<CallbackContext>>>> =
 static NEXT_CALLBACK_ID: LazyLock<Mutex<u64>> = LazyLock::new(|| Mutex::new(1));
 
 pub struct CallbackContext {
-    result: Mutex<Option<Result<String>>>,
+    /// The reply as bytes: a text for most calls, the chunk data for download_chunk
+    result: Mutex<Option<Result<Vec<u8>>>>,
     waker: Mutex<Option<Waker>>,
-    progress_callback: Mutex<Option<ProgressCallback>>,
+    /// The node context that the create call gives, see c_create_callback
+    created_ctx: Mutex<*mut c_void>,
     completed: Mutex<bool>,
     id: u64,
 }
@@ -42,7 +41,7 @@ impl CallbackContext {
         Self {
             result: Mutex::new(None),
             waker: Mutex::new(None),
-            progress_callback: Mutex::new(None),
+            created_ctx: Mutex::new(std::ptr::null_mut()),
             completed: Mutex::new(false),
             id,
         }
@@ -52,23 +51,31 @@ impl CallbackContext {
         self.id
     }
 
-    pub fn set_progress_callback<F>(&self, callback: F)
-    where
-        F: Fn(usize, Option<&[u8]>) + Send + 'static,
-    {
-        *self.progress_callback.lock().unwrap() = Some(Box::new(callback));
-    }
-
     pub fn set_waker(&self, waker: Waker) {
         *self.waker.lock().unwrap() = Some(waker);
     }
 
+    /// Returns the reply as a text. A reply that is not valid UTF-8 gives an empty text.
     pub fn get_result(&self) -> Option<Result<String>> {
         match &*self.result.lock().unwrap() {
-            Some(Ok(s)) => Some(Ok(s.clone())),
+            Some(Ok(bytes)) => Some(Ok(String::from_utf8(bytes.clone()).unwrap_or_default())),
             Some(Err(e)) => Some(Err(e.clone())),
             None => None,
         }
+    }
+
+    /// Returns the reply as bytes
+    pub fn get_bytes_result(&self) -> Option<Result<Vec<u8>>> {
+        match &*self.result.lock().unwrap() {
+            Some(Ok(bytes)) => Some(Ok(bytes.clone())),
+            Some(Err(e)) => Some(Err(e.clone())),
+            None => None,
+        }
+    }
+
+    /// Returns the node context that the create call gave, or null
+    pub fn created_ctx(&self) -> *mut c_void {
+        *self.created_ctx.lock().unwrap()
     }
 
     /// Handles a callback from the C library
@@ -76,8 +83,7 @@ impl CallbackContext {
     /// # Safety
     ///
     /// The `msg` pointer must be either:
-    /// - A valid pointer to a null-terminated C string (for Ok/Error callbacks)
-    /// - A valid pointer to a byte array of length `len` (for Progress callbacks)
+    /// - A valid pointer to `len` bytes
     /// - A null pointer (which will be handled appropriately)
     ///
     /// The memory pointed to by `msg` must remain valid for the duration of this call.
@@ -86,9 +92,9 @@ impl CallbackContext {
             CallbackReturn::Ok => {
                 let message = unsafe {
                     if msg.is_null() {
-                        String::new()
+                        Vec::new()
                     } else {
-                        c_str_to_string(msg).unwrap_or_else(|_| String::new())
+                        std::slice::from_raw_parts(msg as *const u8, len).to_vec()
                     }
                 };
 
@@ -104,7 +110,8 @@ impl CallbackContext {
                     if msg.is_null() {
                         "Unknown error".to_string()
                     } else {
-                        c_str_to_string(msg)
+                        let bytes = std::slice::from_raw_parts(msg as *const u8, len).to_vec();
+                        String::from_utf8(bytes)
                             .unwrap_or_else(|_| "Invalid UTF-8 in error message".to_string())
                     }
                 };
@@ -114,17 +121,6 @@ impl CallbackContext {
 
                 if let Some(waker) = self.waker.lock().unwrap().take() {
                     waker.wake();
-                }
-            }
-            CallbackReturn::Progress => {
-                let chunk = if !msg.is_null() {
-                    unsafe { Some(std::slice::from_raw_parts(msg as *const u8, len)) }
-                } else {
-                    None
-                };
-
-                if let Some(callback) = self.progress_callback.lock().unwrap().as_ref() {
-                    callback(len, chunk);
                 }
             }
         }
@@ -175,13 +171,6 @@ impl CallbackFuture {
 
     pub fn context_id(&self) -> u64 {
         self.context.id()
-    }
-
-    pub fn set_progress_callback<F>(&self, callback: F)
-    where
-        F: Fn(usize, Option<&[u8]>) + Send + 'static,
-    {
-        self.context.set_progress_callback(callback);
     }
 
     /// Wait for the callback to complete with a timeout (async)
@@ -245,8 +234,7 @@ where
 /// # Safety
 ///
 /// The `msg` pointer must be either:
-/// - A valid pointer to a null-terminated C string (for Ok/Error callbacks)
-/// - A valid pointer to a byte array of length `len` (for Progress callbacks)
+/// - A valid pointer to a byte array of length `len`
 /// - A null pointer (which will be handled appropriately)
 ///
 /// The `resp` pointer must be either:
@@ -285,10 +273,39 @@ pub unsafe extern "C" fn c_callback(
     }
 }
 
+/// C callback function that the C bridge calls when the create call succeeds,
+/// with the context of the new node, see src/ffi/bridge.c
+///
+/// # Safety
+///
+/// The `resp` pointer must be either:
+/// - A u64 callback ID that was previously registered
+/// - A null pointer (which will cause the function to return early)
+#[no_mangle]
+pub unsafe extern "C" fn c_create_callback(ctx: *mut c_void, resp: *mut c_void) {
+    if resp.is_null() {
+        return;
+    }
+
+    let callback_id = resp as u64;
+
+    let context = CALLBACK_REGISTRY
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(&callback_id)
+        .cloned();
+
+    if let Some(context) = context {
+        *context.created_ctx.lock().unwrap() = ctx;
+        unsafe {
+            context.handle_callback(CallbackReturn::Ok as i32, std::ptr::null(), 0);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicBool, Ordering};
 
     #[test]
     fn test_callback_context_creation() {
@@ -331,22 +348,15 @@ mod tests {
     }
 
     #[test]
-    fn test_callback_context_progress() {
+    fn test_callback_context_binary_reply() {
         let context = CallbackContext::new();
-        let progress_called = Arc::new(AtomicBool::new(false));
-        let progress_called_clone = progress_called.clone();
-
-        context.set_progress_callback(move |_len, _chunk| {
-            progress_called_clone.store(true, Ordering::SeqCst);
-        });
-
-        let test_data = b"test data";
+        let test_data = b"chunk\0data";
         unsafe {
-            context.handle_callback(3, test_data.as_ptr() as *mut c_char, test_data.len());
+            context.handle_callback(0, test_data.as_ptr() as *const c_char, test_data.len());
         }
 
-        assert!(progress_called.load(Ordering::SeqCst));
-        assert!(context.get_result().is_none());
+        let result = context.get_bytes_result().unwrap();
+        assert_eq!(result.unwrap(), test_data.to_vec());
     }
 
     #[test]
@@ -357,23 +367,18 @@ mod tests {
     }
 
     #[test]
-    fn test_callback_future_progress_callback() {
+    fn test_c_create_callback_keeps_the_context() {
         let future = CallbackFuture::new();
-        let progress_called = Arc::new(AtomicBool::new(false));
-        let progress_called_clone = progress_called.clone();
+        let context_ptr = future.context_ptr();
+        let mut node_ctx = 0u8;
+        let node_ctx_ptr = &mut node_ctx as *mut u8 as *mut c_void;
 
-        future.set_progress_callback(move |_len, _chunk| {
-            progress_called_clone.store(true, Ordering::SeqCst);
-        });
-
-        let test_data = b"test data";
         unsafe {
-            future
-                .context
-                .handle_callback(3, test_data.as_ptr() as *mut c_char, test_data.len());
+            c_create_callback(node_ctx_ptr, context_ptr.as_ptr());
         }
 
-        assert!(progress_called.load(Ordering::SeqCst));
+        assert_eq!(future.context.created_ctx(), node_ctx_ptr);
+        assert!(future.context.get_result().unwrap().is_ok());
     }
 
     #[tokio::test]

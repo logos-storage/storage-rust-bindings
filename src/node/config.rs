@@ -76,24 +76,6 @@ impl std::fmt::Display for RepoKind {
     }
 }
 
-/// Network preset to connect to
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum NetworkPreset {
-    #[serde(rename = "logos.test")]
-    LogosTest,
-    #[serde(rename = "logos.dev")]
-    LogosDev,
-}
-
-impl std::fmt::Display for NetworkPreset {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            NetworkPreset::LogosTest => write!(f, "logos.test"),
-            NetworkPreset::LogosDev => write!(f, "logos.dev"),
-        }
-    }
-}
-
 /// Configuration for a Storage node
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StorageConfig {
@@ -146,6 +128,7 @@ pub struct StorageConfig {
     pub listen_port: Option<u16>,
 
     /// Specify method to use for determining public address: "auto" or "extip:<IP>"
+    /// ("auto" requires bootstrap_nodes)
     #[serde(rename = "nat", default, skip_serializing_if = "Option::is_none")]
     pub nat: Option<String>,
 
@@ -157,26 +140,15 @@ pub struct StorageConfig {
     )]
     pub net_priv_key_file: Option<PathBuf>,
 
-    /// The network preset to connect to (overridden by bootstrap_nodes when set)
-    #[serde(rename = "network", default, skip_serializing_if = "Option::is_none")]
-    pub network: Option<NetworkPreset>,
-
-    /// Specifies one or more bootstrap nodes to use when connecting to the network
-    /// (when set, overrides the network preset)
+    /// Specifies one or more bootstrap nodes to use when connecting to the network.
+    /// Without bootstrap nodes, the node is not bootstrapped:
+    /// nat must then be "extip:<IP>"
     #[serde(
         rename = "bootstrap-node",
         default,
         skip_serializing_if = "Vec::is_empty"
     )]
     pub bootstrap_nodes: Vec<String>,
-
-    /// Do not bootstrap the node at all (default: false)
-    #[serde(
-        rename = "no-bootstrap-node",
-        default,
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub no_bootstrap_node: Option<bool>,
 
     /// The maximum number of peers to connect to (default: 160)
     #[serde(rename = "max-peers", default, skip_serializing_if = "Option::is_none")]
@@ -273,14 +245,23 @@ pub struct StorageConfig {
     )]
     pub dht_mix_proxies: Vec<String>,
 
-    /// Max concurrent DHT proxy lookups handled by this node
-    /// (omit to use the protocol default)
+    /// Max concurrent DHT proxy lookups handled by this node, used only with
+    /// dht_proxy_server (omit to use the protocol default)
     #[serde(
         rename = "dht-proxy-max-inflight",
         default,
         skip_serializing_if = "Option::is_none"
     )]
     pub dht_proxy_max_in_flight: Option<u32>,
+
+    /// Enable the DHT proxy server: the node answers the DHT lookups that other
+    /// nodes send over Mix. It requires nat to be "extip:<IP>" (default: false)
+    #[serde(
+        rename = "dht-proxy-server",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub dht_proxy_server: Option<bool>,
 }
 
 impl Default for StorageConfig {
@@ -296,9 +277,7 @@ impl Default for StorageConfig {
             listen_port: None,
             nat: Some("auto".to_string()),
             net_priv_key_file: None,
-            network: None,
             bootstrap_nodes: vec![],
-            no_bootstrap_node: None,
             max_peers: Some(160),
             num_threads: Some(0),
             agent_string: Some("Storage".to_string()),
@@ -315,6 +294,7 @@ impl Default for StorageConfig {
             mix_pool_json: None,
             dht_mix_proxies: vec![],
             dht_proxy_max_in_flight: None,
+            dht_proxy_server: None,
         }
     }
 }
@@ -333,9 +313,7 @@ impl StorageConfig {
             listen_port: None,
             nat: None,
             net_priv_key_file: None,
-            network: None,
             bootstrap_nodes: vec![],
-            no_bootstrap_node: None,
             max_peers: None,
             num_threads: None,
             agent_string: None,
@@ -352,6 +330,7 @@ impl StorageConfig {
             mix_pool_json: None,
             dht_mix_proxies: vec![],
             dht_proxy_max_in_flight: None,
+            dht_proxy_server: None,
         }
     }
 
@@ -492,18 +471,6 @@ impl StorageConfig {
         self
     }
 
-    /// Set the network preset
-    pub fn network(mut self, network: NetworkPreset) -> Self {
-        self.network = Some(network);
-        self
-    }
-
-    /// Do not bootstrap the node at all
-    pub fn no_bootstrap_node(mut self, enabled: bool) -> Self {
-        self.no_bootstrap_node = Some(enabled);
-        self
-    }
-
     /// Enable routing of DHT lookups through the Mix protocol
     pub fn mix_enabled(mut self, enabled: bool) -> Self {
         self.mix_enabled = Some(enabled);
@@ -537,6 +504,12 @@ impl StorageConfig {
     /// Set the max concurrent DHT proxy lookups handled by this node
     pub fn dht_proxy_max_in_flight(mut self, max: u32) -> Self {
         self.dht_proxy_max_in_flight = Some(max);
+        self
+    }
+
+    /// Enable the DHT proxy server (requires nat to be "extip:<IP>")
+    pub fn dht_proxy_server(mut self, enabled: bool) -> Self {
+        self.dht_proxy_server = Some(enabled);
         self
     }
 
@@ -728,14 +701,8 @@ impl StorageConfig {
         if file_config.net_priv_key_file.is_some() {
             self.net_priv_key_file = file_config.net_priv_key_file;
         }
-        if file_config.network.is_some() {
-            self.network = file_config.network;
-        }
         if !file_config.bootstrap_nodes.is_empty() {
             self.bootstrap_nodes = file_config.bootstrap_nodes;
-        }
-        if file_config.no_bootstrap_node.is_some() {
-            self.no_bootstrap_node = file_config.no_bootstrap_node;
         }
         if file_config.block_ttl.is_some() {
             self.block_ttl = file_config.block_ttl;
@@ -767,6 +734,9 @@ impl StorageConfig {
         }
         if file_config.dht_proxy_max_in_flight.is_some() {
             self.dht_proxy_max_in_flight = file_config.dht_proxy_max_in_flight;
+        }
+        if file_config.dht_proxy_server.is_some() {
+            self.dht_proxy_server = file_config.dht_proxy_server;
         }
 
         Ok(self)
@@ -997,9 +967,7 @@ mod tests {
             "listen-ip":"127.0.0.1",
             "listen-port":8080,
             "nat":"auto",
-            "network":"logos.test",
             "bootstrap-node":["/ip4/127.0.0.1/tcp/8081"],
-            "no-bootstrap-node":false,
             "max-peers":100,
             "num-threads":4,
             "agent-string":"TestAgent/1.0",
@@ -1013,6 +981,7 @@ mod tests {
             "mix-pool-json":"{\"relays\":[]}",
             "dht-mix-proxy":["spr:proxy1"],
             "dht-proxy-max-inflight":8,
+            "dht-proxy-server":true,
             "log-file":"/var/log/storage.log"
         }"#;
 
@@ -1028,9 +997,7 @@ mod tests {
         assert_eq!(config.listen_ip, Some("127.0.0.1".to_string()));
         assert_eq!(config.listen_port, Some(8080));
         assert_eq!(config.nat, Some("auto".to_string()));
-        assert_eq!(config.network, Some(NetworkPreset::LogosTest));
         assert_eq!(config.bootstrap_nodes, vec!["/ip4/127.0.0.1/tcp/8081"]);
-        assert_eq!(config.no_bootstrap_node, Some(false));
         assert_eq!(config.max_peers, Some(100));
         assert_eq!(config.num_threads, Some(4));
         assert_eq!(config.agent_string, Some("TestAgent/1.0".to_string()));
@@ -1044,6 +1011,7 @@ mod tests {
         assert_eq!(config.mix_pool_json, Some("{\"relays\":[]}".to_string()));
         assert_eq!(config.dht_mix_proxies, vec!["spr:proxy1"]);
         assert_eq!(config.dht_proxy_max_in_flight, Some(8));
+        assert_eq!(config.dht_proxy_server, Some(true));
         assert_eq!(config.log_file, Some(PathBuf::from("/var/log/storage.log")));
     }
 
@@ -1145,18 +1113,14 @@ mod tests {
             .mix_enabled(true)
             .mix_pool_json("{\"relays\":[]}")
             .add_dht_mix_proxy("spr:proxy1")
-            .dht_proxy_max_in_flight(8);
+            .dht_proxy_max_in_flight(8)
+            .dht_proxy_server(true);
 
         assert_eq!(config.mix_enabled, Some(true));
         assert_eq!(config.mix_pool_json, Some("{\"relays\":[]}".to_string()));
         assert_eq!(config.dht_mix_proxies, vec!["spr:proxy1"]);
         assert_eq!(config.dht_proxy_max_in_flight, Some(8));
-    }
-
-    #[test]
-    fn test_network_builder() {
-        let config = StorageConfig::new().network(NetworkPreset::LogosTest);
-        assert_eq!(config.network, Some(NetworkPreset::LogosTest));
+        assert_eq!(config.dht_proxy_server, Some(true));
     }
 
     #[test]
@@ -1183,9 +1147,7 @@ mod tests {
             "listen-port":8080,
             "nat":"extip:127.0.0.1",
             "net-privkey":"/tmp/key",
-            "network":"logos.test",
             "bootstrap-node":["spr:node1"],
-            "no-bootstrap-node":true,
             "max-peers":100,
             "num-threads":4,
             "agent-string":"TestAgent/1.0",
@@ -1201,7 +1163,8 @@ mod tests {
             "mix-pool":"/tmp/pool.json",
             "mix-pool-json":"{\"relays\":[]}",
             "dht-mix-proxy":["spr:proxy1"],
-            "dht-proxy-max-inflight":8
+            "dht-proxy-max-inflight":8,
+            "dht-proxy-server":true
         }"#;
         let dir = tempfile::tempdir().expect("Failed to create temp dir");
         let path = dir.path().join("config.json");

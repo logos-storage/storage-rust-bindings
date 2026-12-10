@@ -41,7 +41,8 @@ async fn test_no_memory_leak() {
         let temp_dir = tempdir().unwrap();
         let config = StorageConfig::new()
             .log_level(LogLevel::Error)
-            .data_dir(temp_dir.path().join(format!("storage_{}", i)));
+            .data_dir(temp_dir.path().join(format!("storage_{}", i)))
+            .nat("extip:127.0.0.1");
 
         let node = StorageNode::new(config).await.unwrap();
         node.start().await.unwrap();
@@ -59,7 +60,8 @@ async fn test_no_memory_leak_with_operations() {
         let temp_dir = tempdir().unwrap();
         let config = StorageConfig::new()
             .log_level(LogLevel::Error)
-            .data_dir(temp_dir.path().join(format!("storage_{}", i)));
+            .data_dir(temp_dir.path().join(format!("storage_{}", i)))
+            .nat("extip:127.0.0.1");
 
         let node = StorageNode::new(config).await.unwrap();
         node.start().await.unwrap();
@@ -79,7 +81,8 @@ async fn test_multiple_references_prevent_destroy() {
     let temp_dir = tempdir().unwrap();
     let config = StorageConfig::new()
         .log_level(LogLevel::Error)
-        .data_dir(temp_dir.path().join("storage"));
+        .data_dir(temp_dir.path().join("storage"))
+        .nat("extip:127.0.0.1");
 
     let node = StorageNode::new(config).await.unwrap();
     let node_clone = node.clone(); // Create a second reference

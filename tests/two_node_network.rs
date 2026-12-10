@@ -41,7 +41,8 @@ async fn test_two_node_network() -> Result<(), Box<dyn std::error::Error>> {
         .storage_quota(100 * 1024 * 1024)
         .max_peers(50)
         .listen_ip("0.0.0.0")
-        .listen_port(0);
+        .listen_port(0)
+        .nat("extip:127.0.0.1");
 
     let node1 = StorageNode::new(node1_config).await?;
     node1.start().await?;

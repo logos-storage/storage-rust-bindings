@@ -4,10 +4,10 @@
 //! These functions handle the lifecycle of download sessions including initialization
 //! and cancellation.
 
-use crate::callback::{c_callback, with_libstorage_lock, CallbackFuture};
+use crate::callback::{with_libstorage_lock, CallbackFuture};
 use crate::download::types::DownloadOptions;
 use crate::error::{Result, StorageError};
-use crate::ffi::{storage_download_cancel, storage_download_init, string_to_c_string};
+use crate::ffi::{bridge_download_cancel, bridge_download_init, string_to_c_string};
 use crate::node::lifecycle::StorageNode;
 
 /// Initialize a download session
@@ -53,14 +53,13 @@ pub async fn download_init(node: &StorageNode, cid: &str, options: &DownloadOpti
         node.with_ctx(|ctx| {
             let c_cid = string_to_c_string(cid);
 
-            storage_download_init(
+            bridge_download_init(
                 ctx as *mut _,
                 c_cid.as_ptr(),
-                chunk_size,
+                chunk_size as u64,
                 options.local,
                 options.private,
                 options.advertise,
-                Some(c_callback),
                 context_ptr.as_ptr(),
             )
         })
@@ -111,12 +110,7 @@ pub async fn download_cancel(node: &StorageNode, cid: &str) -> Result<()> {
         let ctx = node.ctx();
         let c_cid = string_to_c_string(cid);
 
-        storage_download_cancel(
-            ctx as *mut _,
-            c_cid.as_ptr(),
-            Some(c_callback),
-            context_ptr.as_ptr(),
-        )
+        bridge_download_cancel(ctx as *mut _, c_cid.as_ptr(), context_ptr.as_ptr())
     });
 
     if result != 0 {
@@ -152,14 +146,13 @@ pub(crate) fn download_init_sync(
         node.with_ctx(|ctx| {
             let c_cid = string_to_c_string(cid);
 
-            storage_download_init(
+            bridge_download_init(
                 ctx as *mut _,
                 c_cid.as_ptr(),
-                chunk_size,
+                chunk_size as u64,
                 options.local,
                 options.private,
                 options.advertise,
-                Some(c_callback),
                 context_ptr.as_ptr(),
             )
         })

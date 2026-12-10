@@ -1,6 +1,6 @@
-use crate::callback::{c_callback, with_libstorage_lock, CallbackFuture};
+use crate::callback::{with_libstorage_lock, CallbackFuture};
 use crate::error::{Result, StorageError};
-use crate::ffi::{storage_debug, storage_log_level, string_to_c_string};
+use crate::ffi::{bridge_debug, bridge_log_level, string_to_c_string};
 use crate::node::lifecycle::StorageNode;
 use serde::{Deserialize, Serialize};
 
@@ -111,7 +111,7 @@ pub async fn debug(node: &StorageNode) -> Result<DebugInfo> {
     let context_ptr = future.context_ptr();
 
     let result = with_libstorage_lock(|| unsafe {
-        node.with_ctx(|ctx| storage_debug(ctx as *mut _, Some(c_callback), context_ptr.as_ptr()))
+        node.with_ctx(|ctx| bridge_debug(ctx as *mut _, context_ptr.as_ptr()))
     });
 
     if result != 0 {
@@ -134,12 +134,7 @@ pub async fn update_log_level(node: &StorageNode, log_level: LogLevel) -> Result
 
     let result = with_libstorage_lock(|| unsafe {
         node.with_ctx(|ctx| {
-            storage_log_level(
-                ctx as *mut _,
-                c_log_level.as_ptr(),
-                Some(c_callback),
-                context_ptr.as_ptr(),
-            )
+            bridge_log_level(ctx as *mut _, c_log_level.as_ptr(), context_ptr.as_ptr())
         })
     });
 

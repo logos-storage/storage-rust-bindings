@@ -19,7 +19,8 @@ async fn test_storage_node_new_returns_send_future() {
     let temp_dir = TempDir::new().expect("Failed to create temp directory");
     let config = storage_bindings::StorageConfig::new()
         .log_level(storage_bindings::LogLevel::Error)
-        .data_dir(temp_dir.path());
+        .data_dir(temp_dir.path())
+        .nat("extip:127.0.0.1");
 
     // Create the future
     let future = storage_bindings::StorageNode::new(config);
@@ -44,7 +45,8 @@ async fn test_storage_node_new_in_tokio_spawn() {
     let temp_dir = TempDir::new().expect("Failed to create temp directory");
     let config = storage_bindings::StorageConfig::new()
         .log_level(storage_bindings::LogLevel::Error)
-        .data_dir(temp_dir.path());
+        .data_dir(temp_dir.path())
+        .nat("extip:127.0.0.1");
 
     // Try to spawn the async function in a tokio task
     // This will fail to compile if the future is not Send
@@ -65,7 +67,8 @@ async fn test_storage_node_start_returns_send_future() {
     let temp_dir = TempDir::new().expect("Failed to create temp directory");
     let config = storage_bindings::StorageConfig::new()
         .log_level(storage_bindings::LogLevel::Error)
-        .data_dir(temp_dir.path());
+        .data_dir(temp_dir.path())
+        .nat("extip:127.0.0.1");
 
     // Create a node (this might fail without libstorage, but that's ok)
     let node_result = storage_bindings::StorageNode::new(config).await;
@@ -87,7 +90,8 @@ async fn test_storage_node_stop_returns_send_future() {
     let temp_dir = TempDir::new().expect("Failed to create temp directory");
     let config = storage_bindings::StorageConfig::new()
         .log_level(storage_bindings::LogLevel::Error)
-        .data_dir(temp_dir.path());
+        .data_dir(temp_dir.path())
+        .nat("extip:127.0.0.1");
 
     let node_result = storage_bindings::StorageNode::new(config).await;
 
@@ -107,7 +111,8 @@ async fn test_storage_node_peer_id_returns_send_future() {
     let temp_dir = TempDir::new().expect("Failed to create temp directory");
     let config = storage_bindings::StorageConfig::new()
         .log_level(storage_bindings::LogLevel::Error)
-        .data_dir(temp_dir.path());
+        .data_dir(temp_dir.path())
+        .nat("extip:127.0.0.1");
 
     let node_result = storage_bindings::StorageNode::new(config).await;
 
@@ -134,7 +139,8 @@ async fn test_multi_threaded_command_scenario() {
     async fn start_node_command(data_dir: std::path::PathBuf) -> Result<(), String> {
         let config = storage_bindings::StorageConfig::new()
             .log_level(storage_bindings::LogLevel::Error)
-            .data_dir(&data_dir);
+            .data_dir(&data_dir)
+            .nat("extip:127.0.0.1");
 
         let node = storage_bindings::StorageNode::new(config)
             .await
@@ -162,7 +168,8 @@ async fn test_future_is_send_trait_bound() {
     let temp_dir = TempDir::new().expect("Failed to create temp directory");
     let config = storage_bindings::StorageConfig::new()
         .log_level(storage_bindings::LogLevel::Error)
-        .data_dir(temp_dir.path());
+        .data_dir(temp_dir.path())
+        .nat("extip:127.0.0.1");
 
     let future = storage_bindings::StorageNode::new(config);
 
@@ -184,11 +191,13 @@ async fn test_concurrent_send_futures() {
 
     let config1 = storage_bindings::StorageConfig::new()
         .log_level(storage_bindings::LogLevel::Error)
-        .data_dir(temp_dir1.path());
+        .data_dir(temp_dir1.path())
+        .nat("extip:127.0.0.1");
 
     let config2 = storage_bindings::StorageConfig::new()
         .log_level(storage_bindings::LogLevel::Error)
-        .data_dir(temp_dir2.path());
+        .data_dir(temp_dir2.path())
+        .nat("extip:127.0.0.1");
 
     // Try to spawn multiple futures concurrently
     let handle1 = tokio::spawn(async move { storage_bindings::StorageNode::new(config1).await });
@@ -209,7 +218,8 @@ async fn test_arc_storage_node_is_send() {
     let temp_dir = TempDir::new().expect("Failed to create temp directory");
     let config = storage_bindings::StorageConfig::new()
         .log_level(storage_bindings::LogLevel::Error)
-        .data_dir(temp_dir.path());
+        .data_dir(temp_dir.path())
+        .nat("extip:127.0.0.1");
 
     let node_result = storage_bindings::StorageNode::new(config).await;
 

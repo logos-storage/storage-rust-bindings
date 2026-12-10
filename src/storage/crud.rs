@@ -1,7 +1,7 @@
-use crate::callback::{c_callback, with_libstorage_lock, CallbackFuture};
+use crate::callback::{with_libstorage_lock, CallbackFuture};
 use crate::error::{Result, StorageError};
 use crate::ffi::{
-    storage_delete, storage_exists, storage_fetch, storage_get_advertise, storage_set_advertise,
+    bridge_delete, bridge_exists, bridge_fetch, bridge_get_advertise, bridge_set_advertise,
     string_to_c_string,
 };
 use crate::node::lifecycle::StorageNode;
@@ -26,12 +26,11 @@ pub async fn fetch(
 
     let result = with_libstorage_lock(|| unsafe {
         node.with_ctx(|ctx| {
-            storage_fetch(
+            bridge_fetch(
                 ctx as *mut _,
                 c_cid.as_ptr(),
                 options.private,
                 options.advertise,
-                Some(c_callback),
                 context_ptr.as_ptr(),
             )
         })
@@ -66,14 +65,7 @@ pub async fn delete(node: &StorageNode, cid: &str) -> Result<()> {
     let c_cid = string_to_c_string(cid);
 
     let result = with_libstorage_lock(|| unsafe {
-        node.with_ctx(|ctx| {
-            storage_delete(
-                ctx as *mut _,
-                c_cid.as_ptr(),
-                Some(c_callback),
-                context_ptr.as_ptr(),
-            )
-        })
+        node.with_ctx(|ctx| bridge_delete(ctx as *mut _, c_cid.as_ptr(), context_ptr.as_ptr()))
     });
 
     if result != 0 {
@@ -102,14 +94,7 @@ pub async fn exists(node: &StorageNode, cid: &str) -> Result<bool> {
     let c_cid = string_to_c_string(cid);
 
     let result = with_libstorage_lock(|| unsafe {
-        node.with_ctx(|ctx| {
-            storage_exists(
-                ctx as *mut _,
-                c_cid.as_ptr(),
-                Some(c_callback),
-                context_ptr.as_ptr(),
-            )
-        })
+        node.with_ctx(|ctx| bridge_exists(ctx as *mut _, c_cid.as_ptr(), context_ptr.as_ptr()))
     });
 
     if result != 0 {
@@ -143,12 +128,7 @@ pub async fn get_advertise(node: &StorageNode, cid: &str) -> Result<bool> {
 
     let result = with_libstorage_lock(|| unsafe {
         node.with_ctx(|ctx| {
-            storage_get_advertise(
-                ctx as *mut _,
-                c_cid.as_ptr(),
-                Some(c_callback),
-                context_ptr.as_ptr(),
-            )
+            bridge_get_advertise(ctx as *mut _, c_cid.as_ptr(), context_ptr.as_ptr())
         })
     });
 
@@ -183,11 +163,10 @@ pub async fn set_advertise(node: &StorageNode, cid: &str, advertise: bool) -> Re
 
     let result = with_libstorage_lock(|| unsafe {
         node.with_ctx(|ctx| {
-            storage_set_advertise(
+            bridge_set_advertise(
                 ctx as *mut _,
                 c_cid.as_ptr(),
                 advertise,
-                Some(c_callback),
                 context_ptr.as_ptr(),
             )
         })

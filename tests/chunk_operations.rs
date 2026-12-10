@@ -14,7 +14,8 @@ async fn test_chunk_operations() -> Result<(), Box<dyn std::error::Error>> {
         .log_level(LogLevel::Error)
         .data_dir(temp_dir.path().join("storage_data"))
         .storage_quota(100 * 1024 * 1024)
-        .block_retries(3000);
+        .block_retries(3000)
+        .nat("extip:127.0.0.1");
 
     let node = StorageNode::new(config).await?;
     node.start().await?;

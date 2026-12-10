@@ -1,9 +1,14 @@
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::local;
 use super::remote;
 
 pub use super::local::LIBSTORAGE_H;
+
+/// The folders next to libstorage.h: the generated headers that libstorage.h
+/// includes, and the TinyCBOR sources that the generated headers need
+pub const INCLUDE_DIRS: &[&str] = &["generated", "tinycbor"];
 
 /// Ensures prebuilt binary is available in OUT_DIR
 /// Downloads and extracts if not cached
@@ -44,6 +49,41 @@ pub fn validate_required_files(path: &Path) -> Result<(), Box<dyn std::error::Er
             LIBSTORAGE_H
         )
         .into());
+    }
+
+    for dir in INCLUDE_DIRS {
+        let include_dir = path.join(dir);
+        if !include_dir.is_dir() {
+            return Err(format!(
+                "Required folder not found: {}. \
+                 Please ensure the folder contains the {} folder of the release archive",
+                include_dir.display(),
+                dir
+            )
+            .into());
+        }
+    }
+
+    Ok(())
+}
+
+/// Copies the INCLUDE_DIRS folders from one directory to another.
+/// The folders hold only files.
+pub fn copy_include_dirs(from: &Path, to: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    for dir in INCLUDE_DIRS {
+        let dest_dir = to.join(dir);
+        fs::create_dir_all(&dest_dir)?;
+
+        for entry in fs::read_dir(from.join(dir))? {
+            let path = entry?.path();
+
+            if path.is_file() {
+                let file_name = path.file_name().ok_or("Invalid filename")?;
+                fs::copy(&path, dest_dir.join(file_name))?;
+            }
+        }
+
+        log_info(&format!("  Copied folder: {}", dir));
     }
 
     Ok(())

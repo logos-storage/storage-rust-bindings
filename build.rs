@@ -55,8 +55,13 @@ fn main() {
     src_build::bindings::generate_bindings(&lib_dir);
     println!("✓ Bindings generated successfully");
 
-    // Step 4: Link against prebuilt library
-    println!("\n=== Step 4: Linking against prebuilt library ===");
+    // Step 4: Compile the C bridge and TinyCBOR
+    println!("\n=== Step 4: Compiling the C bridge ===");
+    src_build::bridge::compile_bridge(&lib_dir);
+    println!("✓ C bridge compiled successfully");
+
+    // Step 5: Link against prebuilt library
+    println!("\n=== Step 5: Linking against prebuilt library ===");
     src_build::linker::link_prebuilt_library(&lib_dir);
     println!("✓ Linking configuration complete");
 

@@ -1,7 +1,7 @@
-use crate::callback::{c_callback, with_libstorage_lock, CallbackFuture};
+use crate::callback::{with_libstorage_lock, CallbackFuture};
 use crate::download::types::{DownloadManifestOptions, Manifest};
 use crate::error::{Result, StorageError};
-use crate::ffi::{storage_download_manifest, string_to_c_string};
+use crate::ffi::{bridge_download_manifest, string_to_c_string};
 use crate::node::lifecycle::StorageNode;
 
 pub async fn download_manifest(
@@ -23,12 +23,11 @@ pub async fn download_manifest(
         node.with_ctx(|ctx| {
             let c_cid = string_to_c_string(cid);
 
-            storage_download_manifest(
+            bridge_download_manifest(
                 ctx as *mut _,
                 c_cid.as_ptr(),
                 options.private,
                 options.advertise,
-                Some(c_callback),
                 context_ptr.as_ptr(),
             )
         })

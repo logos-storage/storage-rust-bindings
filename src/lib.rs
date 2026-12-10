@@ -37,12 +37,12 @@
 //! 1. **Create** - Create a new node with [`StorageNode::new()`]
 //! 2. **Start** - Start the node with [`StorageNode::start()`] or [`StorageNode::start_async()`]
 //! 3. **Stop** - Stop the node with [`StorageNode::stop()`] or [`StorageNode::stop_async()`]
-//! 4. **Close** - Close the node with [`StorageNode::close()`] or [`StorageNode::close_async()`]
-//! 5. **Destroy** - Destroy the node with [`StorageNode::destroy()`] or [`StorageNode::destroy_async()`]
+//! 4. **Destroy** - Destroy the node with [`StorageNode::destroy()`] or [`StorageNode::destroy_async()`]
 //!
-//! The node can be started and stopped multiple times, but must be closed
-//! before it can be destroyed. The `Drop` implementation will automatically
-//! clean up resources if the node is dropped without explicit destruction.
+//! A stopped node cannot start again: destroy it and create a new one.
+//! Without bootstrap nodes, `nat` must be `extip:<IP>`, or the node creation fails.
+//! The `Drop` implementation will automatically clean up resources if the node
+//! is dropped without explicit destruction.
 //!
 //! ## Error Handling
 //!
@@ -146,11 +146,13 @@
 
 pub mod callback;
 pub mod error;
+mod events;
 pub mod ffi;
 pub mod types;
 
 pub mod debug;
 pub mod download;
+pub mod names;
 pub mod node;
 pub mod p2p;
 pub mod storage;
@@ -170,7 +172,11 @@ pub use download::{
 
 pub use error::{Result, StorageError};
 
-pub use node::{LogFormat, LogLevel, NetworkPreset, StorageConfig, StorageNode};
+pub use names::{
+    name_is_key, name_publish, name_refresh, name_resolve, name_resolve_key, name_stop_publishing,
+};
+
+pub use node::{LogFormat, LogLevel, StorageConfig, StorageNode};
 
 pub use p2p::{
     connect, connect_to_multiple, get_peer_id, get_peer_info, validate_addresses, validate_peer_id,

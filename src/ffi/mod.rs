@@ -50,7 +50,6 @@ pub fn string_to_c_string(s: &str) -> SendSafeCString {
 pub enum CallbackReturn {
     Ok = 0,
     Error = 1,
-    Progress = 3,
 }
 
 impl From<i32> for CallbackReturn {
@@ -58,14 +57,11 @@ impl From<i32> for CallbackReturn {
         match value {
             0 => CallbackReturn::Ok,
             1 => CallbackReturn::Error,
-            3 => CallbackReturn::Progress,
             _ => CallbackReturn::Error,
         }
     }
 }
 
-/// Callback function type - available from generated bindings
-// The StorageCallback type alias is already available from the generated bindings
 #[cfg(test)]
 mod tests {
     use super::*;

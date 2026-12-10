@@ -11,7 +11,6 @@ fn base_config(dir: &std::path::Path) -> StorageConfig {
     StorageConfig::new()
         .data_dir(dir.join("storage_data"))
         .nat("extip:127.0.0.1")
-        .no_bootstrap_node(true)
 }
 
 #[tokio::test(flavor = "multi_thread")]
