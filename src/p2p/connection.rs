@@ -1,6 +1,6 @@
-use crate::callback::{c_callback, with_libstorage_lock, CallbackFuture};
+use crate::callback::{with_libstorage_lock, CallbackFuture};
 use crate::error::{Result, StorageError};
-use crate::ffi::{storage_connect, string_to_c_string, SendSafeCString};
+use crate::ffi::{bridge_connect, string_to_c_string, SendSafeCString};
 use crate::node::lifecycle::StorageNode;
 use libc::c_char;
 
@@ -31,12 +31,11 @@ pub async fn connect(node: &StorageNode, peer_id: &str, peer_addresses: &[String
 
     let result = with_libstorage_lock(|| unsafe {
         node.with_ctx(|ctx| {
-            storage_connect(
+            bridge_connect(
                 ctx as *mut _,
                 c_peer_id.as_ptr(),
                 c_addresses.as_ptr() as *mut *const c_char,
                 c_addresses.len(),
-                Some(c_callback),
                 context_ptr.as_ptr(),
             )
         })

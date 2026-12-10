@@ -17,7 +17,8 @@ async fn test_debug_operations() -> Result<(), Box<dyn std::error::Error>> {
 
     let config = StorageConfig::new()
         .log_level(storage_bindings::LogLevel::Info)
-        .data_dir(temp_dir.path().join("storage_data"));
+        .data_dir(temp_dir.path().join("storage_data"))
+        .nat("extip:127.0.0.1");
 
     let node = StorageNode::new(config).await?;
     node.start().await?;
@@ -100,7 +101,8 @@ async fn test_debug_operations() -> Result<(), Box<dyn std::error::Error>> {
     println!("\nTesting debug operations without starting node:");
     let config2 = StorageConfig::new()
         .log_level(storage_bindings::LogLevel::Error)
-        .data_dir(temp_dir.path().join("storage_data2"));
+        .data_dir(temp_dir.path().join("storage_data2"))
+        .nat("extip:127.0.0.1");
 
     let node2 = StorageNode::new(config2).await?;
 

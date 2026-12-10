@@ -175,6 +175,8 @@ fn save_to_cache(
         }
     }
 
+    prebuilt::copy_include_dirs(out_dir, &cache_dir)?;
+
     prebuilt::log_info("✓ Files saved to cache");
     Ok(())
 }

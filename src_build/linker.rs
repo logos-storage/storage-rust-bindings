@@ -47,10 +47,6 @@ pub fn link_prebuilt_library(lib_dir: &PathBuf) {
     println!("  [LINKER] Linking static libraries:");
     println!("  [LINKER]   - storage");
     println!("cargo:rustc-link-lib=static=storage");
-    println!("  [LINKER]   - natpmp");
-    println!("cargo:rustc-link-lib=static=natpmp");
-    println!("  [LINKER]   - miniupnpc");
-    println!("cargo:rustc-link-lib=static=miniupnpc");
     println!("  [LINKER] ✓ Static libraries linked");
 
     // System libraries required by the prebuilt library

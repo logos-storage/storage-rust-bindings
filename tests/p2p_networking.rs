@@ -18,7 +18,8 @@ async fn test_p2p_networking() -> Result<(), Box<dyn std::error::Error>> {
         .log_level(LogLevel::Error)
         .data_dir(temp_dir.path().join("storage_data"))
         .max_peers(50)
-        .block_retries(3000);
+        .block_retries(3000)
+        .nat("extip:127.0.0.1");
 
     let node = StorageNode::new(config).await?;
     node.start().await?;

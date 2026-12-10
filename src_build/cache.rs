@@ -2,6 +2,8 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use super::prebuilt;
+
 pub const CACHE_DIR_NAME: &str = "storage-bindings";
 pub const FORCE_DOWNLOAD_ENV_VAR: &str = "STORAGE_BINDINGS_FORCE_DOWNLOAD";
 pub const CLEAN_CACHE_ENV_VAR: &str = "STORAGE_BINDINGS_CLEAN_CACHE";
@@ -73,6 +75,8 @@ pub fn copy_from_cache(cache_dir: &Path, out_dir: &Path) -> Result<(), Box<dyn s
         }
     }
 
+    prebuilt::copy_include_dirs(cache_dir, out_dir)?;
+
     println!("  [CACHE] ✓ All files copied from cache");
     Ok(())
 }
@@ -97,6 +101,12 @@ pub fn validate_cache(cache_dir: &Path) -> Result<(), Box<dyn std::error::Error>
     let libstorage_h = cache_dir.join("libstorage.h");
     if !libstorage_h.exists() {
         return Err("Required header file libstorage.h not found in cache".into());
+    }
+
+    for dir in prebuilt::INCLUDE_DIRS {
+        if !cache_dir.join(dir).is_dir() {
+            return Err(format!("Required folder {} not found in cache", dir).into());
+        }
     }
 
     Ok(())

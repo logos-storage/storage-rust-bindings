@@ -4,11 +4,10 @@
 //! from the Storage network. Chunks are the basic unit of data transfer
 //! and can be downloaded individually or as part of a larger download.
 
-use crate::callback::{c_callback, with_libstorage_lock, CallbackFuture};
+use crate::callback::{with_libstorage_lock, CallbackFuture};
 use crate::error::{Result, StorageError};
-use crate::ffi::{storage_download_chunk, string_to_c_string};
+use crate::ffi::{bridge_download_chunk, string_to_c_string};
 use crate::node::lifecycle::StorageNode;
-use std::sync::{Arc, Mutex};
 
 /// Download a single chunk of data
 ///
@@ -23,7 +22,7 @@ use std::sync::{Arc, Mutex};
 ///
 /// # Returns
 ///
-/// The chunk data as a vector of bytes
+/// The chunk data as a vector of bytes, empty at the end of the content
 ///
 /// # Errors
 ///
@@ -38,30 +37,15 @@ pub async fn download_chunk(node: &StorageNode, cid: &str) -> Result<Vec<u8>> {
         ));
     }
 
-    let chunk_data = Arc::new(Mutex::new(Vec::<u8>::new()));
-    let chunk_data_clone = chunk_data.clone();
-
     let future = CallbackFuture::new();
+    let context = future.context.clone();
     let context_ptr = future.context_ptr();
-
-    future.context.set_progress_callback(move |_len, chunk| {
-        if let Some(chunk_bytes) = chunk {
-            let mut data = chunk_data_clone.lock().unwrap();
-            data.clear();
-            data.extend_from_slice(chunk_bytes);
-        }
-    });
 
     let result = with_libstorage_lock(|| unsafe {
         let ctx = node.ctx();
         let c_cid = string_to_c_string(cid);
 
-        storage_download_chunk(
-            ctx as *mut _,
-            c_cid.as_ptr(),
-            Some(c_callback),
-            context_ptr.as_ptr(),
-        )
+        bridge_download_chunk(ctx as *mut _, c_cid.as_ptr(), context_ptr.as_ptr())
     });
 
     if result != 0 {
@@ -70,8 +54,10 @@ pub async fn download_chunk(node: &StorageNode, cid: &str) -> Result<Vec<u8>> {
 
     future.await?;
 
-    let data = chunk_data.lock().unwrap().clone();
-    Ok(data)
+    // The reply is the chunk as bytes
+    context
+        .get_bytes_result()
+        .unwrap_or_else(|| Err(StorageError::download_error("No reply for the chunk")))
 }
 
 /// Download multiple chunks in parallel
@@ -158,32 +144,11 @@ where
         ));
     }
 
-    let future = CallbackFuture::new();
-    let progress_callback_clone = Arc::new(progress_callback);
-    let context_ptr = future.context_ptr();
+    let chunk = download_chunk(node, cid).await?;
 
-    future.context.set_progress_callback(move |_len, chunk| {
-        if let Some(chunk_bytes) = chunk {
-            progress_callback_clone(chunk_bytes);
-        }
-    });
-
-    let result = with_libstorage_lock(|| unsafe {
-        let ctx = node.ctx();
-        let c_cid = string_to_c_string(cid);
-
-        storage_download_chunk(
-            ctx as *mut _,
-            c_cid.as_ptr(),
-            Some(c_callback),
-            context_ptr.as_ptr(),
-        )
-    });
-
-    if result != 0 {
-        return Err(StorageError::download_error("Failed to download chunk"));
+    if !chunk.is_empty() {
+        progress_callback(&chunk);
     }
 
-    future.await?;
     Ok(())
 }

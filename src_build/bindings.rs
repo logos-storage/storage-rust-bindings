@@ -14,7 +14,8 @@ fn post_process_bindings(bindings_file: &Path) {
     fs::write(bindings_file, fixed_content).expect("Failed to write fixed bindings");
 }
 
-/// Generates Rust FFI bindings from the prebuilt header file
+/// Generates Rust FFI bindings from the C bridge header,
+/// which includes the prebuilt header file
 pub fn generate_bindings(lib_dir: &Path) {
     println!("  [BINDINGS] Starting generate_bindings");
     println!("  [BINDINGS] Library directory: {}", lib_dir.display());
@@ -39,15 +40,20 @@ pub fn generate_bindings(lib_dir: &Path) {
     }
     println!("  [BINDINGS] ✓ Header file exists");
 
+    // Rust calls libstorage only through the C bridge, see src/ffi/bridge.h,
+    // and the synchronous storage_version and storage_revision.
     println!("  [BINDINGS] Configuring bindgen builder...");
     let builder = bindgen::Builder::default()
-        .header(libstorage_header_path.to_str().expect("Invalid path"))
+        .header(super::bridge::BRIDGE_HEADER)
+        .clang_arg(format!("-I{}", lib_dir.display()))
         .default_enum_style(bindgen::EnumVariation::Rust {
             non_exhaustive: false,
         })
         .generate_block(true)
         .layout_tests(false)
-        .allowlist_function("storage_.*")
+        .allowlist_function("bridge_.*")
+        .allowlist_function("storage_version")
+        .allowlist_function("storage_revision")
         .allowlist_type("storage_.*")
         .allowlist_var("storage_.*")
         .allowlist_var("RET_.*")

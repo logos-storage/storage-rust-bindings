@@ -77,27 +77,21 @@ unsafe {
 
 ### Arrays and Binary Data
 
-Large binary data and CIDs are handled through callback mechanisms with progress tracking.
+Binary data goes through libstorage in chunks.
+
+- `upload_chunk` sends one chunk of bytes
+- `download_chunk` returns one chunk as bytes, and an empty chunk at the end of the content
+- `download_stream` receives its chunks as node events, and returns after the event that comes after the last chunk
 
 #### Progress Callbacks
 
 ```rust
-// Progress callback receives chunks of data
-type ProgressCallback = Box<dyn Fn(usize, Option<&[u8]>) + Send>;
-
 // Example: Upload progress tracking
 let upload_options = UploadOptions::new()
     .on_progress(|progress| {
         println!("Uploaded {} bytes", progress.bytes_uploaded);
     });
 ```
-
-**Data Flow:**
-
-1. Binary data is split into chunks
-2. Each chunk is passed to the progress callback
-3. The callback receives the chunk size and optional byte slice
-4. Progress is tracked without copying large amounts of data
 
 ---
 
@@ -168,11 +162,7 @@ pub fn start(&mut self) -> Result<()> {
     // SAFE: inner.ctx is guaranteed to be valid and non-null
     // SAFE: Callback is registered and will be called exactly once
     let result = unsafe {
-        storage_start(
-            inner.ctx as *mut _,
-            Some(c_callback),
-            future.context_ptr() as *mut c_void,
-        )
+        bridge_start(inner.ctx as *mut _, future.context_ptr() as *mut c_void)
     };
 
     if result != 0 {
@@ -195,20 +185,13 @@ impl Drop for StorageNode {
         if Arc::strong_count(&self.inner) == 1 {
             let mut inner = self.inner.lock().unwrap();
 
-            // Stop the node if it's running
-            if !inner.ctx.is_null() && inner.started {
-                unsafe {
-                    storage_stop(inner.ctx as *mut _, None, ptr::null_mut());
-                }
-                inner.started = false;
-            }
-
-            // Destroy the node context
+            // Destroy the node context: it stops and closes the node first
             if !inner.ctx.is_null() {
                 unsafe {
-                    storage_destroy(inner.ctx as *mut _, None, ptr::null_mut());
+                    bridge_destroy(inner.ctx as *mut _);
                 }
                 inner.ctx = ptr::null_mut();
+                inner.started = false;
             }
         }
     }
@@ -220,6 +203,10 @@ impl Drop for StorageNode {
 ---
 
 ## Usage Pattern / Lifecycle
+
+A stopped node cannot start again: destroy it and create a new one.
+
+Without bootstrap nodes, the node is not bootstrapped. `nat` must then be `extip:<IP>`, or the node creation fails.
 
 ### Complete Lifecycle Example
 
@@ -240,7 +227,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .log_level(LogLevel::Info)
         .data_dir("/path/to/storage/data")
         .storage_quota(100 * 1024 * 1024) // 100 MB
-        .max_peers(50);
+        .max_peers(50)
+        .nat("extip:127.0.0.1"); // required without bootstrap nodes
 
     // ========================================
     // 2. Node Creation
@@ -493,7 +481,7 @@ pub async fn upload_init(node: &StorageNode, options: &UploadOptions) -> Result<
         let result = with_libstorage_lock(|| unsafe {
             node.with_ctx(|ctx| {
                 // Call C function
-                storage_upload_init(ctx, /* ... */)
+                bridge_upload_init(ctx, /* ... */)
             })
         });
 
@@ -563,13 +551,7 @@ All C function return codes are checked and converted to Rust errors:
 
 ```rust
 // C function returns 0 on success, non-zero on error
-let result = unsafe {
-    storage_start(
-        ctx,
-        Some(c_callback),
-        future.context_ptr() as *mut c_void,
-    )
-};
+let result = unsafe { bridge_start(ctx, future.context_ptr() as *mut c_void) };
 
 if result != 0 {
     return Err(StorageError::node_error("start", "Failed to start node"));
@@ -584,30 +566,16 @@ Errors from the C library are delivered through callbacks:
 unsafe fn handle_callback(&self, ret: i32, msg: *const c_char, len: size_t) {
     match CallbackReturn::from(ret) {
         CallbackReturn::Ok => {
-            // Success - store result
-            let message = unsafe {
-                if msg.is_null() {
-                    String::new()
-                } else {
-                    c_str_to_string(msg).unwrap_or_else(|_| String::new())
-                }
+            // Success - store the reply as bytes
+            let bytes = if msg.is_null() {
+                Vec::new()
+            } else {
+                unsafe { std::slice::from_raw_parts(msg as *const u8, len).to_vec() }
             };
-            *self.result.lock().unwrap() = Some(Ok(message));
+            *self.result.lock().unwrap() = Some(Ok(bytes));
         }
         CallbackReturn::Error => {
             // Error - store error message
-            let message = unsafe {
-                if msg.is_null() {
-                    "Unknown error".to_string()
-                } else {
-                    c_str_to_string(msg)
-                        .unwrap_or_else(|_| "Invalid UTF-8 in error message".to_string())
-                }
-            };
-            *self.result.lock().unwrap() = Some(Err(StorageError::library_error(message)));
-        }
-        CallbackReturn::Progress => {
-            // Progress update - call progress callback
             // ...
         }
     }

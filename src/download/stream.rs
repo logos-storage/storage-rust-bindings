@@ -4,14 +4,45 @@
 //! It supports downloading content directly to files, writers, or custom destinations
 //! with progress tracking and verification.
 
-use crate::callback::{c_callback, with_libstorage_lock, CallbackFuture};
+use crate::callback::{with_libstorage_lock, CallbackFuture};
 use crate::download::session::download_init_sync;
 use crate::download::types::{DownloadOptions, DownloadResult, DownloadStreamOptions};
 use crate::error::{Result, StorageError};
-use crate::ffi::{storage_download_stream, string_to_c_string};
+use crate::events::DownloadListener;
+use crate::ffi::{bridge_download_cancel, bridge_download_stream, string_to_c_string};
 use crate::node::lifecycle::StorageNode;
 use std::io::Write;
 use std::sync::{Arc, Mutex};
+
+/// Removes the download listener of a CID and closes its download session when
+/// it is dropped, so this also happens when the download_stream future is dropped
+struct DownloadStreamGuard {
+    node: StorageNode,
+    cid: String,
+    listener_id: u64,
+}
+
+impl Drop for DownloadStreamGuard {
+    fn drop(&mut self) {
+        self.node
+            .events()
+            .remove_download(&self.cid, self.listener_id);
+
+        // Like Go's DownloadStream, we always close the session at the end.
+        // Nobody waits for the reply: after a full stream, libstorage already
+        // closed the session and the reply is an error.
+        let c_cid = string_to_c_string(&self.cid);
+        let result = with_libstorage_lock(|| unsafe {
+            self.node.with_ctx(|ctx| {
+                bridge_download_cancel(ctx as *mut _, c_cid.as_ptr(), std::ptr::null_mut())
+            })
+        });
+
+        if result != 0 {
+            eprintln!("Failed to close the download session of {}", self.cid);
+        }
+    }
+}
 
 /// Download content as a stream to various destinations
 ///
@@ -21,6 +52,15 @@ use std::sync::{Arc, Mutex};
 ///
 /// If a session already exists for this CID, it is kept and the `local` and `advertise`
 /// options are ignored. A different `private` value is an error.
+///
+/// libstorage writes the file of `filepath` itself.
+///
+/// The chunks come as events of libstorage, and the function returns after the
+/// event that comes after the last chunk. libstorage drops events when its event
+/// queue is full. Then this function doesn't return: wrap it in a timeout,
+/// e.g. with `tokio::time::timeout`. Dropping the future closes the download session.
+///
+/// The first error of the writer is returned once the download is done.
 ///
 /// # Arguments
 ///
@@ -58,56 +98,24 @@ pub async fn download_stream(
     let total_bytes = Arc::new(Mutex::new(0usize));
     let total_bytes_clone = total_bytes.clone();
 
-    let file_handle = if let Some(ref filepath) = options.filepath {
-        match std::fs::File::create(filepath) {
-            Ok(file) => Some(Arc::new(Mutex::new(Some(file)))),
-            Err(e) => {
-                return Err(StorageError::Io(e));
-            }
-        }
-    } else {
-        None
-    };
-
     let future = CallbackFuture::new();
-    let context = future.context.clone();
-
-    let file_handle_clone = file_handle.clone();
 
     let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
     let tx_clone = tx.clone();
     let writer_task = if options.writer.is_some() {
         let mut writer = options.writer.unwrap();
-        Some(std::thread::spawn(move || {
+        // The thread stops at the first error of the writer and returns it
+        Some(std::thread::spawn(move || -> std::io::Result<()> {
             while let Ok(chunk) = rx.recv() {
-                if let Err(e) = writer.write_all(&chunk) {
-                    eprintln!("Failed to write to writer: {}", e);
-                    break;
-                }
+                writer.write_all(&chunk)?;
             }
+            Ok(())
         }))
     } else {
+        // Without a writer, the chunks are not kept
+        drop(rx);
         None
     };
-
-    context.set_progress_callback(move |_len, chunk| {
-        if let Some(chunk_bytes) = chunk {
-            let mut total = total_bytes_clone.lock().unwrap();
-            *total += chunk_bytes.len();
-
-            if let Some(ref file_handle) = file_handle_clone {
-                if let Some(ref mut file) = file_handle.lock().unwrap().as_mut() {
-                    if let Err(e) = file.write_all(chunk_bytes) {
-                        eprintln!("Failed to write to file: {}", e);
-                    }
-                }
-            }
-
-            if tx_clone.send(chunk_bytes.to_vec()).is_err() {
-                eprintln!("Failed to send data to writer thread");
-            }
-        }
-    });
 
     let download_options = DownloadOptions::new(cid)
         .chunk_size(chunk_size)
@@ -118,6 +126,37 @@ pub async fn download_stream(
         .advertise(options.advertise);
 
     download_init_sync(node, cid, &download_options)?;
+
+    // done_tx gets the error of the done event, which comes after the last chunk
+    let (done_tx, done_rx) = futures::channel::oneshot::channel::<Option<String>>();
+    let done_tx = Mutex::new(Some(done_tx));
+
+    let events = node.events();
+    let listener_id = events.add_download(
+        cid,
+        DownloadListener {
+            on_chunk: Box::new(move |chunk_bytes| {
+                let mut total = total_bytes_clone.lock().unwrap();
+                *total += chunk_bytes.len();
+
+                // The send fails without a writer, or after an error of the writer,
+                // which download_stream returns at the end
+                let _ = tx_clone.send(chunk_bytes.to_vec());
+            }),
+            on_done: Box::new(move |error| {
+                // Only the first done event counts. The send fails only when
+                // download_stream is already gone, so nobody waits for it.
+                if let Some(done_tx) = done_tx.lock().unwrap().take() {
+                    let _ = done_tx.send(error);
+                }
+            }),
+        },
+    );
+    let guard = DownloadStreamGuard {
+        node: node.clone(),
+        cid: cid.to_string(),
+        listener_id,
+    };
 
     let context_ptr = future.context_ptr();
     let filepath_str = options
@@ -131,12 +170,11 @@ pub async fn download_stream(
             let c_cid = string_to_c_string(cid);
             let c_filepath = string_to_c_string(filepath_str);
 
-            storage_download_stream(
+            bridge_download_stream(
                 ctx as *mut _,
                 c_cid.as_ptr(),
-                chunk_size,
+                chunk_size as u64,
                 c_filepath.as_ptr(),
-                Some(c_callback),
                 context_ptr.as_ptr(),
             )
         })
@@ -146,21 +184,34 @@ pub async fn download_stream(
         return Err(StorageError::download_error("Failed to download stream"));
     }
 
-    future.await?;
+    let reply = future.await;
 
-    drop(tx);
+    // The reply can come before the last chunks, so we wait for the done event.
+    // We wait for it even after an error: otherwise its late events could reach
+    // the next download_stream of the same CID.
+    let done = done_rx.await;
 
-    if let Some(handle) = writer_task {
-        if let Err(e) = handle.join() {
-            eprintln!("Writer thread failed: {:?}", e);
+    reply?;
+
+    match done {
+        Ok(None) => {}
+        Ok(Some(message)) => return Err(StorageError::download_error(message)),
+        Err(_) => {
+            return Err(StorageError::download_error(
+                "The download listener was replaced before the end of the download",
+            ));
         }
     }
 
-    if let Some(file_handle) = file_handle {
-        if let Some(ref mut file) = file_handle.lock().unwrap().as_mut() {
-            if let Err(e) = file.flush() {
-                eprintln!("Failed to flush file: {}", e);
-            }
+    // No event reaches the listener after this, so the writer thread got every chunk
+    drop(guard);
+    drop(tx);
+
+    if let Some(handle) = writer_task {
+        match handle.join() {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => return Err(StorageError::Io(e)),
+            Err(e) => eprintln!("Writer thread failed: {:?}", e),
         }
     }
 

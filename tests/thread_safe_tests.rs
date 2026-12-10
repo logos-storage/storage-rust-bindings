@@ -5,7 +5,9 @@ use tempfile::tempdir;
 #[tokio::test(flavor = "multi_thread")]
 async fn test_thread_safe_node_creation() {
     let temp_dir = tempdir().unwrap();
-    let config = StorageConfig::new().data_dir(temp_dir.path());
+    let config = StorageConfig::new()
+        .data_dir(temp_dir.path())
+        .nat("extip:127.0.0.1");
 
     let node = StorageNode::new(config).await.unwrap();
     assert!(!node.is_started());
@@ -14,7 +16,9 @@ async fn test_thread_safe_node_creation() {
 #[tokio::test(flavor = "multi_thread")]
 async fn test_thread_safe_node_lifecycle() {
     let temp_dir = tempdir().unwrap();
-    let config = StorageConfig::new().data_dir(temp_dir.path());
+    let config = StorageConfig::new()
+        .data_dir(temp_dir.path())
+        .nat("extip:127.0.0.1");
 
     let node = StorageNode::new(config).await.unwrap();
 
@@ -34,7 +38,9 @@ async fn test_thread_safe_node_lifecycle() {
 #[tokio::test(flavor = "multi_thread")]
 async fn test_node_cloning() {
     let temp_dir = tempdir().unwrap();
-    let config = StorageConfig::new().data_dir(temp_dir.path());
+    let config = StorageConfig::new()
+        .data_dir(temp_dir.path())
+        .nat("extip:127.0.0.1");
 
     let node1 = StorageNode::new(config).await.unwrap();
     let node2 = node1.clone();
@@ -53,7 +59,9 @@ async fn test_concurrent_access() {
     use tokio::task::JoinSet;
 
     let temp_dir = tempdir().unwrap();
-    let config = StorageConfig::new().data_dir(temp_dir.path());
+    let config = StorageConfig::new()
+        .data_dir(temp_dir.path())
+        .nat("extip:127.0.0.1");
 
     let node = Arc::new(StorageNode::new(config).await.unwrap());
     node.start().await.unwrap();
@@ -79,7 +87,9 @@ async fn test_send_sync_traits() {
     fn assert_sync<T: Sync>() {}
 
     let temp_dir = tempdir().unwrap();
-    let config = StorageConfig::new().data_dir(temp_dir.path());
+    let config = StorageConfig::new()
+        .data_dir(temp_dir.path())
+        .nat("extip:127.0.0.1");
     let _node = StorageNode::new(config).await.unwrap();
 
     assert_send::<StorageNode>();
@@ -91,7 +101,9 @@ async fn test_send_sync_traits() {
 #[tokio::test(flavor = "multi_thread")]
 async fn test_send_between_threads() {
     let temp_dir = tempdir().unwrap();
-    let config = StorageConfig::new().data_dir(temp_dir.path());
+    let config = StorageConfig::new()
+        .data_dir(temp_dir.path())
+        .nat("extip:127.0.0.1");
     let node = StorageNode::new(config).await.unwrap();
 
     let result = tokio::task::spawn(async move {
@@ -106,7 +118,9 @@ async fn test_send_between_threads() {
 #[tokio::test(flavor = "multi_thread")]
 async fn test_async_file_upload() {
     let temp_dir = tempdir().unwrap();
-    let config = StorageConfig::new().data_dir(temp_dir.path());
+    let config = StorageConfig::new()
+        .data_dir(temp_dir.path())
+        .nat("extip:127.0.0.1");
     let node = Arc::new(StorageNode::new(config).await.unwrap());
 
     node.start().await.unwrap();
@@ -126,7 +140,9 @@ async fn test_async_file_upload() {
 #[tokio::test(flavor = "multi_thread")]
 async fn test_multiple_concurrent_operations() {
     let temp_dir = tempdir().unwrap();
-    let config = StorageConfig::new().data_dir(temp_dir.path());
+    let config = StorageConfig::new()
+        .data_dir(temp_dir.path())
+        .nat("extip:127.0.0.1");
     let node = Arc::new(StorageNode::new(config).await.unwrap());
 
     node.start().await.unwrap();
@@ -161,7 +177,9 @@ async fn test_multiple_concurrent_operations() {
 #[tokio::test(flavor = "multi_thread")]
 async fn test_shared_node_across_tasks() {
     let temp_dir = tempdir().unwrap();
-    let config = StorageConfig::new().data_dir(temp_dir.path());
+    let config = StorageConfig::new()
+        .data_dir(temp_dir.path())
+        .nat("extip:127.0.0.1");
 
     struct AppState {
         node: Arc<StorageNode>,
@@ -188,7 +206,9 @@ async fn test_shared_node_across_tasks() {
     // Create node in a blocking task to avoid Send issues with raw pointers
     handles.push(tokio::task::spawn_blocking(move || {
         let temp_dir3 = tempdir().unwrap();
-        let config3 = StorageConfig::new().data_dir(temp_dir3.path());
+        let config3 = StorageConfig::new()
+            .data_dir(temp_dir3.path())
+            .nat("extip:127.0.0.1");
         let rt = tokio::runtime::Handle::current();
         rt.block_on(async {
             let node = StorageNode::new(config3).await.unwrap();
@@ -208,7 +228,9 @@ async fn test_async_upload_download() {
     use storage_bindings::{DownloadStreamOptions, UploadOptions};
 
     let temp_dir = tempdir().unwrap();
-    let config = StorageConfig::new().data_dir(temp_dir.path());
+    let config = StorageConfig::new()
+        .data_dir(temp_dir.path())
+        .nat("extip:127.0.0.1");
     let node = Arc::new(StorageNode::new(config).await.unwrap());
 
     node.start().await.unwrap();

@@ -4,9 +4,9 @@
 //! and readers to the Storage network. These functions handle the complete
 //! upload lifecycle including session management and chunking.
 
-use crate::callback::{c_callback, CallbackFuture};
+use crate::callback::CallbackFuture;
 use crate::error::{Result, StorageError};
-use crate::ffi::{storage_upload_file, string_to_c_string};
+use crate::ffi::{bridge_upload_file, string_to_c_string};
 use crate::node::lifecycle::StorageNode;
 use crate::upload::types::{UploadOptions, UploadProgress, UploadResult};
 use std::io::Read;
@@ -63,12 +63,7 @@ pub async fn upload_file(node: &StorageNode, options: UploadOptions) -> Result<U
         node.with_ctx_locked(|ctx| {
             let c_session_id = string_to_c_string(&session_id);
 
-            storage_upload_file(
-                ctx as *mut _,
-                c_session_id.as_ptr(),
-                Some(c_callback),
-                context_ptr.as_ptr(),
-            )
+            bridge_upload_file(ctx as *mut _, c_session_id.as_ptr(), context_ptr.as_ptr())
         })
     };
 
@@ -187,12 +182,11 @@ fn upload_init_sync(node: &StorageNode, options: &UploadOptions) -> Result<Strin
         node.with_ctx(|ctx| {
             let c_filepath = crate::ffi::string_to_c_string(filepath_str);
 
-            crate::ffi::storage_upload_init(
+            crate::ffi::bridge_upload_init(
                 ctx as *mut _,
                 c_filepath.as_ptr(),
-                chunk_size,
+                chunk_size as u64,
                 options.advertise,
-                Some(crate::callback::c_callback),
                 context_ptr.as_ptr(),
             )
         })
@@ -233,12 +227,11 @@ fn upload_chunk_sync(node: &StorageNode, session_id: &str, chunk: &[u8]) -> Resu
         node.with_ctx(|ctx| {
             let c_session_id = crate::ffi::string_to_c_string(session_id);
 
-            crate::ffi::storage_upload_chunk(
+            crate::ffi::bridge_upload_chunk(
                 ctx as *mut _,
                 c_session_id.as_ptr(),
                 chunk_ptr,
                 chunk_len,
-                Some(crate::callback::c_callback),
                 context_ptr.as_ptr(),
             )
         })
@@ -269,10 +262,9 @@ fn upload_finalize_sync(node: &StorageNode, session_id: &str) -> Result<String> 
         node.with_ctx(|ctx| {
             let c_session_id = crate::ffi::string_to_c_string(session_id);
 
-            crate::ffi::storage_upload_finalize(
+            crate::ffi::bridge_upload_finalize(
                 ctx as *mut _,
                 c_session_id.as_ptr(),
-                Some(crate::callback::c_callback),
                 context_ptr.as_ptr(),
             )
         })
@@ -303,10 +295,9 @@ fn upload_cancel_sync(node: &StorageNode, session_id: &str) -> Result<()> {
         node.with_ctx(|ctx| {
             let c_session_id = crate::ffi::string_to_c_string(session_id);
 
-            crate::ffi::storage_upload_cancel(
+            crate::ffi::bridge_upload_cancel(
                 ctx as *mut _,
                 c_session_id.as_ptr(),
-                Some(crate::callback::c_callback),
                 context_ptr.as_ptr(),
             )
         })

@@ -1,9 +1,10 @@
-use crate::callback::{c_callback, with_libstorage_lock, CallbackFuture};
+use crate::callback::{with_libstorage_lock, CallbackFuture};
 use crate::error::{Result, StorageError};
+use crate::events::NodeEvents;
 use crate::ffi::{
-    c_str_to_string, storage_close, storage_destroy, storage_get_metrics, storage_network,
-    storage_new, storage_peer_id, storage_repo, storage_revision, storage_spr, storage_start,
-    storage_stop, storage_version, string_to_c_string, SendSafePtr,
+    bridge_create, bridge_destroy, bridge_get_metrics, bridge_peer_id, bridge_repo, bridge_spr,
+    bridge_start, bridge_stop, c_str_to_string, storage_revision, storage_version,
+    string_to_c_string, SendSafePtr,
 };
 use crate::node::config::StorageConfig;
 use libc::c_void;
@@ -18,6 +19,8 @@ pub struct StorageNode {
 struct StorageNodeInner {
     ctx: *mut c_void,
     started: bool,
+    /// The node calls it on every event until the context is destroyed
+    events: Arc<NodeEvents>,
 }
 
 unsafe impl Send for StorageNodeInner {}
@@ -57,48 +60,57 @@ impl StorageNode {
         let node_ctx_ptr = tokio::task::spawn_blocking(move || {
             // Create the CallbackFuture inside the blocking task
             let future = CallbackFuture::new();
+            let context = future.context.clone();
             let context_id = future.context_id();
 
-            // Call storage_new inside the lock, using the context ID
-            let node_ctx = with_libstorage_lock(|| {
+            // Call bridge_create inside the lock, using the context ID.
+            // The callback fires even when the call fails, so we always wait for it.
+            with_libstorage_lock(|| {
                 let c_json_config = string_to_c_string(&json_config);
 
                 unsafe {
-                    let node_ctx = storage_new(
-                        c_json_config.as_ptr(),
-                        Some(c_callback),
-                        context_id as *mut c_void,
-                    );
-
-                    // c_json_config is automatically freed when it goes out of scope here
-
-                    if node_ctx.is_null() {
-                        return Err(StorageError::node_error("new", "Failed to create node"));
-                    }
-
-                    Ok(node_ctx)
+                    bridge_create(c_json_config.as_ptr(), context_id as *mut c_void);
                 }
-            })?;
+
+                // c_json_config is automatically freed when it goes out of scope here
+            });
+
+            // Wait for the callback to complete
+            let rt = tokio::runtime::Handle::current();
+            rt.block_on(future)?;
+
+            // The callback gives the context of the new node
+            let node_ctx = context.created_ctx();
+            if node_ctx.is_null() {
+                return Err(StorageError::node_error("new", "Failed to create node"));
+            }
 
             // Wrap the raw pointer in SendSafePtr to make it Send
             let node_ctx_ptr = unsafe { SendSafePtr::new(node_ctx) };
 
-            // Wait for the callback to complete
-            let rt = tokio::runtime::Handle::current();
-            let result = rt.block_on(future)?;
-
-            Ok::<(SendSafePtr<c_void>, String), StorageError>((node_ctx_ptr, result))
+            Ok::<SendSafePtr<c_void>, StorageError>(node_ctx_ptr)
         })
         .await
         .map_err(|e| StorageError::node_error("new", format!("Blocking task failed: {}", e)))??;
 
         // Extract the raw pointer from SendSafePtr
-        let node_ctx = unsafe { node_ctx_ptr.0.as_ptr() };
+        let node_ctx = unsafe { node_ctx_ptr.as_ptr() };
+
+        let events = Arc::new(NodeEvents::new());
+        if let Err(e) = unsafe { events.listen(node_ctx) } {
+            if unsafe { bridge_destroy(node_ctx) } != 0 {
+                // The node can still call the events: keep them alive
+                std::mem::forget(events);
+            }
+
+            return Err(e);
+        }
 
         Ok(StorageNode {
             inner: Arc::new(Mutex::new(StorageNodeInner {
                 ctx: node_ctx,
                 started: false,
+                events,
             })),
         })
     }
@@ -148,7 +160,7 @@ impl StorageNode {
             inner.ctx as *mut _
         };
 
-        let result = unsafe { storage_start(ctx, Some(c_callback), context_ptr.as_ptr()) };
+        let result = unsafe { bridge_start(ctx, context_ptr.as_ptr()) };
 
         if result != 0 {
             return Err(StorageError::node_error("start", "Failed to start node"));
@@ -169,6 +181,8 @@ impl StorageNode {
     }
 
     /// Stop the Storage node
+    ///
+    /// A stopped node cannot start again: destroy it and create a new one.
     ///
     /// # Errors
     ///
@@ -191,7 +205,7 @@ impl StorageNode {
             inner.ctx as *mut _
         };
 
-        let result = unsafe { storage_stop(ctx, Some(c_callback), context_ptr.as_ptr()) };
+        let result = unsafe { bridge_stop(ctx, context_ptr.as_ptr()) };
 
         if result != 0 {
             return Err(StorageError::node_error("stop", "Failed to stop node"));
@@ -211,54 +225,11 @@ impl StorageNode {
         self.stop().await
     }
 
-    /// Close the Storage node
-    ///
-    /// This method closes the node and releases resources. The node must be
-    /// stopped before it can be closed.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the node is still started.
-    pub async fn close(&self) -> Result<()> {
-        let node = self.clone();
-
-        {
-            let inner = node.inner.lock().unwrap();
-            if inner.started {
-                return Err(StorageError::node_error(
-                    "close",
-                    "Node must be stopped before closing",
-                ));
-            }
-        }
-
-        let future = CallbackFuture::new();
-        let context_ptr = future.context_ptr();
-
-        let ctx = {
-            let inner = node.inner.lock().unwrap();
-            inner.ctx as *mut _
-        };
-
-        let result = unsafe { storage_close(ctx, Some(c_callback), context_ptr.as_ptr()) };
-
-        if result != 0 {
-            return Err(StorageError::node_error("close", "Failed to close node"));
-        }
-
-        future.await?;
-        Ok(())
-    }
-
-    pub async fn close_async(&self) -> Result<()> {
-        self.close().await
-    }
-
     /// Destroy the Storage node
     ///
-    /// This method destroys the node and releases all resources. The node must be
-    /// stopped before it can be destroyed. This method will automatically call
-    /// close() before destroying the node.
+    /// This method closes the node and releases all resources. The node must be
+    /// stopped before it can be destroyed.
+    /// A destroyed node cannot be used again, even when this method returns an error.
     ///
     /// # Errors
     ///
@@ -279,29 +250,24 @@ impl StorageNode {
             }
         }
 
-        let future = CallbackFuture::new();
-        let context_ptr = future.context_ptr();
-
         let ctx = {
             let inner = self.inner.lock().unwrap();
             inner.ctx as *mut _
         };
 
-        let result = unsafe { storage_close(ctx, Some(c_callback), context_ptr.as_ptr()) };
-
-        if result != 0 {
-            return Err(StorageError::node_error("destroy", "Failed to close node"));
-        }
-
-        future.await?;
-
-        // storage_destroy is synchronous and takes only the context.
-        let result = unsafe { storage_destroy(ctx) };
+        // bridge_destroy is synchronous: it closes the node and frees the context,
+        // even when it fails.
+        let result = unsafe { bridge_destroy(ctx) };
 
         // Null the context before reporting the failure, so Drop does not free it again.
         {
             let mut inner = self.inner.lock().unwrap();
             inner.ctx = ptr::null_mut();
+
+            if result != 0 {
+                // The node can still call the events: keep them alive
+                std::mem::forget(inner.events.clone());
+            }
         }
 
         if result != 0 {
@@ -342,41 +308,35 @@ impl StorageNode {
     /// }
     /// ```
     pub async fn version(&self) -> Result<String> {
-        let ctx = {
-            let inner = self.inner.lock().unwrap();
-            inner.ctx as *mut _
-        };
+        // storage_version is synchronous and returns a thread-local buffer that the
+        // next call on the same thread overwrites, so we copy it at once.
+        let version = with_libstorage_lock(|| unsafe {
+            let c_ptr = storage_version();
+            if c_ptr.is_null() {
+                return Err(StorageError::node_error("version", "Failed to get version"));
+            }
 
-        // storage_version is synchronous and returns a heap string the caller must free.
-        let c_ptr = with_libstorage_lock(|| unsafe { storage_version(ctx) });
-        if c_ptr.is_null() {
-            return Err(StorageError::node_error("version", "Failed to get version"));
-        }
-
-        let version = unsafe { c_str_to_string(c_ptr) };
-        unsafe { libc::free(c_ptr as *mut c_void) };
+            Ok(c_str_to_string(c_ptr))
+        })?;
 
         version.map_err(|e| StorageError::node_error("version", format!("Invalid UTF-8: {}", e)))
     }
 
     /// Get the revision of the Storage node
     pub async fn revision(&self) -> Result<String> {
-        let ctx = {
-            let inner = self.inner.lock().unwrap();
-            inner.ctx as *mut _
-        };
+        // storage_revision is synchronous and returns a thread-local buffer that the
+        // next call on the same thread overwrites, so we copy it at once.
+        let revision = with_libstorage_lock(|| unsafe {
+            let c_ptr = storage_revision();
+            if c_ptr.is_null() {
+                return Err(StorageError::node_error(
+                    "revision",
+                    "Failed to get revision",
+                ));
+            }
 
-        // storage_revision is synchronous and returns a heap string the caller must free.
-        let c_ptr = with_libstorage_lock(|| unsafe { storage_revision(ctx) });
-        if c_ptr.is_null() {
-            return Err(StorageError::node_error(
-                "revision",
-                "Failed to get revision",
-            ));
-        }
-
-        let revision = unsafe { c_str_to_string(c_ptr) };
-        unsafe { libc::free(c_ptr as *mut c_void) };
+            Ok(c_str_to_string(c_ptr))
+        })?;
 
         revision.map_err(|e| StorageError::node_error("revision", format!("Invalid UTF-8: {}", e)))
     }
@@ -392,7 +352,7 @@ impl StorageNode {
             inner.ctx as *mut _
         };
 
-        let result = unsafe { storage_repo(ctx, Some(c_callback), context_ptr.as_ptr()) };
+        let result = unsafe { bridge_repo(ctx, context_ptr.as_ptr()) };
 
         if result != 0 {
             return Err(StorageError::node_error("repo", "Failed to get repo path"));
@@ -412,7 +372,7 @@ impl StorageNode {
             inner.ctx as *mut _
         };
 
-        let result = unsafe { storage_spr(ctx, Some(c_callback), context_ptr.as_ptr()) };
+        let result = unsafe { bridge_spr(ctx, context_ptr.as_ptr()) };
 
         if result != 0 {
             return Err(StorageError::node_error("spr", "Failed to get SPR"));
@@ -454,7 +414,7 @@ impl StorageNode {
             inner.ctx as *mut _
         };
 
-        let result = unsafe { storage_peer_id(ctx, Some(c_callback), context_ptr.as_ptr()) };
+        let result = unsafe { bridge_peer_id(ctx, context_ptr.as_ptr()) };
 
         if result != 0 {
             return Err(StorageError::node_error("peer_id", "Failed to get peer ID"));
@@ -474,32 +434,13 @@ impl StorageNode {
             inner.ctx as *mut _
         };
 
-        let result = unsafe { storage_get_metrics(ctx, Some(c_callback), context_ptr.as_ptr()) };
+        let result = unsafe { bridge_get_metrics(ctx, context_ptr.as_ptr()) };
 
         if result != 0 {
             return Err(StorageError::node_error(
                 "get_metrics",
                 "Failed to get metrics",
             ));
-        }
-
-        future.await
-    }
-
-    /// Get the name of the network preset configured, e.g. "logos.test"
-    pub async fn network(&self) -> Result<String> {
-        let future = CallbackFuture::new();
-        let context_ptr = future.context_ptr();
-
-        let ctx = {
-            let inner = self.inner.lock().unwrap();
-            inner.ctx as *mut _
-        };
-
-        let result = unsafe { storage_network(ctx, Some(c_callback), context_ptr.as_ptr()) };
-
-        if result != 0 {
-            return Err(StorageError::node_error("network", "Failed to get network"));
         }
 
         future.await
@@ -514,6 +455,11 @@ impl StorageNode {
     pub(crate) fn ctx(&self) -> *mut c_void {
         let inner = self.inner.lock().unwrap();
         inner.ctx
+    }
+
+    pub(crate) fn events(&self) -> Arc<NodeEvents> {
+        let inner = self.inner.lock().unwrap();
+        inner.events.clone()
     }
 
     pub(crate) fn with_ctx<F, R>(&self, f: F) -> R
@@ -540,27 +486,15 @@ impl Drop for StorageNode {
         if Arc::strong_count(&self.inner) == 1 {
             let mut inner = self.inner.lock().unwrap();
 
-            // Stop the node if it's started
-            if !inner.ctx.is_null() && inner.started {
-                unsafe {
-                    storage_stop(inner.ctx as *mut _, None, ptr::null_mut());
-                }
-                inner.started = false;
-            }
-
-            // Close the node
+            // Destroy the node: bridge_destroy stops and closes it first
             if !inner.ctx.is_null() {
-                unsafe {
-                    storage_close(inner.ctx as *mut _, None, ptr::null_mut());
-                }
-            }
-
-            // Destroy the node
-            if !inner.ctx.is_null() {
-                unsafe {
-                    storage_destroy(inner.ctx as *mut _);
+                let result = unsafe { bridge_destroy(inner.ctx as *mut _) };
+                if result != 0 {
+                    // The node can still call the events: keep them alive
+                    std::mem::forget(inner.events.clone());
                 }
                 inner.ctx = ptr::null_mut();
+                inner.started = false;
             }
         }
     }

@@ -8,7 +8,7 @@ Include in your Cargo project:
 
 ```toml
 [dependencies]
-storage-bindings = "0.5.3"
+storage-bindings = "0.6.0"
 ```
 
 To learn how to use those bindings, take a look at the [integration tests](./tests/) directory.
@@ -18,7 +18,8 @@ To learn how to use those bindings, take a look at the [integration tests](./tes
 Building will automatically:
 
 1. Fetch the pinned static library release of libstorage for your platform from the [logos-storage-nim](https://github.com/logos-storage/logos-storage-nim/releases) repository releases
-2. Generate Rust bindings and compile the crate
+2. Compile a small C bridge to the libstorage API, with TinyCBOR from the release
+3. Generate Rust bindings and compile the crate
 
 **Note**: The first build will download the prebuilt libraries (~135MB on Linux, ~12MB on macOS). Subsequent builds will use the cached version.
 
@@ -38,15 +39,15 @@ The cache is organized by version and platform:
 
 ```
 ~/.cache/storage-bindings/
-├── v0.5.3/
+├── v0.6.0/
 │   ├── linux-amd64/
 │   │   ├── libstorage.a
-│   │   ├── libnatpmp.a
-│   │   ├── libminiupnpc.a
-│   │   └── libstorage.h
+│   │   ├── libstorage.h
+│   │   ├── generated/
+│   │   └── tinycbor/
 │   └── darwin-arm64/
 │       └── ...
-└── v0.4.3/
+└── v0.5.3/
     └── ...
 ```
 
@@ -91,13 +92,13 @@ Add to your `Cargo.toml`:
 
 ```toml
 [package.metadata.prebuilt]
-libstorage = "v0.5.3"
+libstorage = "v0.6.0"
 ```
 
 **Option 2: Environment variable (for local overrides)**
 
 ```bash
-export LOGOS_STORAGE_VERSION=v0.5.3
+export LOGOS_STORAGE_VERSION=v0.6.0
 cargo build
 ```
 
@@ -130,7 +131,7 @@ cargo build
 To use locally built libraries instead of downloading from GitHub, set the `STORAGE_BINDINGS_LOCAL_LIBS` environment variable to the path of the dist folder:
 
 ```bash
-export STORAGE_BINDINGS_LOCAL_LIBS=/path/to/libstorage-linux-amd64-v0.5.3-static
+export STORAGE_BINDINGS_LOCAL_LIBS=/path/to/libstorage-linux-amd64-v0.6.0-static
 cargo build
 ```
 
@@ -168,7 +169,8 @@ cargo test --test $test_name
 - **memory_safety**: Tests that the wrapper manages memory and resources correctly
 - **private_fetch**: Tests that a private fetch fails without Mix
 - **advertise**: Tests the advertise state of a dataset
-- **network**: Tests the network preset
+- **names**: Tests publishing and resolving names
+- **download_stream**: Tests streaming a download to a writer
 
 ## License
 

@@ -1,6 +1,6 @@
-use crate::callback::{c_callback, with_libstorage_lock, CallbackFuture};
+use crate::callback::{with_libstorage_lock, CallbackFuture};
 use crate::error::{Result, StorageError};
-use crate::ffi::{storage_list, storage_space};
+use crate::ffi::{bridge_list, bridge_space};
 use crate::node::lifecycle::StorageNode;
 use serde::{Deserialize, Serialize};
 
@@ -45,7 +45,7 @@ pub async fn manifests(node: &StorageNode) -> Result<Vec<Manifest>> {
     let context_ptr = future.context_ptr();
 
     let result = with_libstorage_lock(|| unsafe {
-        node.with_ctx(|ctx| storage_list(ctx as *mut _, Some(c_callback), context_ptr.as_ptr()))
+        node.with_ctx(|ctx| bridge_list(ctx as *mut _, context_ptr.as_ptr()))
     });
 
     if result != 0 {
@@ -77,7 +77,7 @@ pub async fn space(node: &StorageNode) -> Result<Space> {
     let context_ptr = future.context_ptr();
 
     let result = with_libstorage_lock(|| unsafe {
-        node.with_ctx(|ctx| storage_space(ctx as *mut _, Some(c_callback), context_ptr.as_ptr()))
+        node.with_ctx(|ctx| bridge_space(ctx as *mut _, context_ptr.as_ptr()))
     });
 
     if result != 0 {

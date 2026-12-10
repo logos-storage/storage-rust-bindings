@@ -2,9 +2,9 @@
 //!
 //! This module contains peer-specific debugging operations.
 
-use crate::callback::{c_callback, CallbackFuture};
+use crate::callback::CallbackFuture;
 use crate::error::{Result, StorageError};
-use crate::ffi::{storage_peer_debug, string_to_c_string};
+use crate::ffi::{bridge_peer_debug, string_to_c_string};
 use crate::node::lifecycle::StorageNode;
 use crate::p2p::types::PeerRecord;
 
@@ -35,12 +35,7 @@ pub async fn peer_debug(node: &StorageNode, peer_id: &str) -> Result<PeerRecord>
     // Call the C function with the context pointer directly
     let result = unsafe {
         node.with_ctx(|ctx| {
-            storage_peer_debug(
-                ctx as *mut _,
-                c_peer_id.as_ptr(),
-                Some(c_callback),
-                context_ptr.as_ptr(),
-            )
+            bridge_peer_debug(ctx as *mut _, c_peer_id.as_ptr(), context_ptr.as_ptr())
         })
     };
 
