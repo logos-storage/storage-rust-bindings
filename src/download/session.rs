@@ -18,6 +18,10 @@ use crate::node::lifecycle::StorageNode;
 /// If a session already exists for this CID, it is kept and the new `local`,
 /// `advertise` and `chunk_size` options are ignored. A different `private` value is an error.
 ///
+/// A second `download_init` for the same CID returns an error while the first one
+/// searches the network. Dropping the future, e.g. after a timeout, doesn't stop the
+/// search: call `download_cancel` before you try again.
+///
 /// # Arguments
 ///
 /// * `node` - The Storage node to use for the download
@@ -80,6 +84,9 @@ pub async fn download_init(node: &StorageNode, cid: &str, options: &DownloadOpti
 ///
 /// Cancels an ongoing download session for the specified content ID.
 /// This should be called if a download needs to be aborted.
+///
+/// While `download_init` searches the network, `download_cancel` stops the search
+/// and `download_init` returns an error.
 ///
 /// # Arguments
 ///

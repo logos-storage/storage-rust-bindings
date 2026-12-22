@@ -53,7 +53,8 @@ int bridge_set_advertise(void* ctx, const char* cid, bool advertise, void* resp)
 
 int bridge_name_publish(void* ctx, const char* label, const char* cid, uint64_t seqnum, void* resp);
 int bridge_name_stop_publishing(void* ctx, const char* label, void* resp);
-int bridge_name_refresh(void* ctx, const char* nameKey, void* resp);
+int bridge_name_list(void* ctx, void* resp);
+int bridge_name_refresh(void* ctx, const char* nameKey, const char* record, void* resp);
 int bridge_name_resolve(void* ctx, const char* nameKey, void* resp);
 int bridge_name_is_key(void* ctx, const char* nameKey, void* resp);
 int bridge_name_resolve_key(void* ctx, const char* peerId, const char* label, void* resp);
