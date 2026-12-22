@@ -173,7 +173,8 @@ pub use download::{
 pub use error::{Result, StorageError};
 
 pub use names::{
-    name_is_key, name_publish, name_refresh, name_resolve, name_resolve_key, name_stop_publishing,
+    name_is_key, name_list, name_publish, name_refresh, name_resolve, name_resolve_key,
+    name_stop_publishing, PublishedName,
 };
 
 pub use node::{LogFormat, LogLevel, StorageConfig, StorageNode};

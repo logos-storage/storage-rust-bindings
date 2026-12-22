@@ -8,7 +8,7 @@ Include in your Cargo project:
 
 ```toml
 [dependencies]
-storage-bindings = "0.6.0"
+storage-bindings = "0.6.1"
 ```
 
 To learn how to use those bindings, take a look at the [integration tests](./tests/) directory.
@@ -39,7 +39,7 @@ The cache is organized by version and platform:
 
 ```
 ~/.cache/storage-bindings/
-├── v0.6.0/
+├── v0.6.1/
 │   ├── linux-amd64/
 │   │   ├── libstorage.a
 │   │   ├── libstorage.h
@@ -47,7 +47,7 @@ The cache is organized by version and platform:
 │   │   └── tinycbor/
 │   └── darwin-arm64/
 │       └── ...
-└── v0.5.3/
+└── v0.6.0/
     └── ...
 ```
 
@@ -92,13 +92,13 @@ Add to your `Cargo.toml`:
 
 ```toml
 [package.metadata.prebuilt]
-libstorage = "v0.6.0"
+libstorage = "v0.6.1"
 ```
 
 **Option 2: Environment variable (for local overrides)**
 
 ```bash
-export LOGOS_STORAGE_VERSION=v0.6.0
+export LOGOS_STORAGE_VERSION=v0.6.1
 cargo build
 ```
 
@@ -131,7 +131,7 @@ cargo build
 To use locally built libraries instead of downloading from GitHub, set the `STORAGE_BINDINGS_LOCAL_LIBS` environment variable to the path of the dist folder:
 
 ```bash
-export STORAGE_BINDINGS_LOCAL_LIBS=/path/to/libstorage-linux-amd64-v0.6.0-static
+export STORAGE_BINDINGS_LOCAL_LIBS=/path/to/libstorage-linux-amd64-v0.6.1-static
 cargo build
 ```
 

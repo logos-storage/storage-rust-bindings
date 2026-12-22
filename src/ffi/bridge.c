@@ -184,8 +184,12 @@ int bridge_name_stop_publishing(void* ctx, const char* label, void* resp) {
     return storage_ctx_name_stop_publishing((StorageCtx*) ctx, label, onStringReply, resp);
 }
 
-int bridge_name_refresh(void* ctx, const char* nameKey, void* resp) {
-    return storage_ctx_name_refresh((StorageCtx*) ctx, nameKey, onStringReply, resp);
+int bridge_name_list(void* ctx, void* resp) {
+    return storage_ctx_name_list((StorageCtx*) ctx, onStringReply, resp);
+}
+
+int bridge_name_refresh(void* ctx, const char* nameKey, const char* record, void* resp) {
+    return storage_ctx_name_refresh((StorageCtx*) ctx, nameKey, record, onStringReply, resp);
 }
 
 int bridge_name_resolve(void* ctx, const char* nameKey, void* resp) {

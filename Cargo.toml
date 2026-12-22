@@ -1,6 +1,6 @@
 [package]
 name = "storage-bindings"
-version = "0.6.0"
+version = "0.6.1"
 edition = "2021"
 description = "Rust bindings for Storage, the Decentralized Durability Engine"
 license = "MIT"
@@ -13,10 +13,10 @@ categories = ["api-bindings", "network-programming"]
 # Set this to a specific version from https://github.com/logos-storage/logos-storage-nim/releases
 #
 # Version formats:
-# - Stable: "v0.6.0"
+# - Stable: "v0.6.1"
 # - Latest: Leave empty or remove to use latest stable release
 [package.metadata.prebuilt]
-libstorage = "v0.6.0"
+libstorage = "v0.6.1"
 
 [lib]
 name = "storage_bindings"
